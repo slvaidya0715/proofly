@@ -1,0 +1,44 @@
+# Production override with Caddy automatic HTTPS reverse proxy.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Set PODFLOW_DOMAIN (e.g. app.yourdomain.com) and TLS_EMAIL in .env for automatic Let's Encrypt HTTPS.
+
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  backend:
+    ports: !reset []
+
+  frontend:
+    ports: !reset []
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: https://${PODFLOW_DOMAIN}/api/v1
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    environment:
+      PODFLOW_DOMAIN: ${PODFLOW_DOMAIN:-:80}
+      TLS_EMAIL: ${TLS_EMAIL:-admin@example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,39 @@
+# Render Free-Tier Blueprint (₹0/month)
+# Deploy Backend (FastAPI + Local RapidOCR) + Managed PostgreSQL in 1 click.
+# Docs: https://render.com/docs/blueprint-spec
+
+databases:
+  - name: podflow-db
+    plan: free
+    databaseName: podflow
+    user: podflow
+
+services:
+  - type: web
+    name: podflow-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AUTO_SEED_DEMO
+        value: "true"
+      - key: STORAGE_BACKEND
+        value: local
+      - key: LOCAL_STORAGE_DIR
+        value: /app/.local_storage
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: podflow-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        value: http://localhost:3000
+      - key: CORS_ORIGIN_REGEX
+        value: https://.*\.vercel\.app
