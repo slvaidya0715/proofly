@@ -190,8 +190,18 @@ def seed_demo_data(db: Session) -> dict[str, int]:
     """Seeds demo organizations, users, shipments, POD docs, upload links, and an export pack if missing."""
     existing_owner = db.scalar(select(User).where(User.email == "owner@apexfreight.in"))
     if existing_owner:
+        demo_drivers = db.scalars(
+            select(Driver).where(Driver.organization_id == existing_owner.organization_id)
+        ).all()
+        updated_phones = 0
+        for drv in demo_drivers:
+            if drv.phone != "+91 93700 57831":
+                drv.phone = "+91 93700 57831"
+                updated_phones += 1
+        if updated_phones:
+            db.commit()
         restored = _restore_missing_demo_storage_files(db)
-        return {"seeded": 0, "restored_files": restored}
+        return {"seeded": 0, "restored_files": restored, "updated_phones": updated_phones}
 
     now = datetime.now(timezone.utc)
     storage = get_storage()
@@ -279,11 +289,11 @@ def seed_demo_data(db: Session) -> dict[str, int]:
     db.add_all([c_bharat, c_kirloskar, c_reliance, c_tata])
     db.flush()
 
-    d_ramesh = Driver(organization_id=org_apex.id, name="Ramesh Gowda", phone="+91 98450 11223")
-    d_suresh = Driver(organization_id=org_apex.id, name="Suresh Patil", phone="+91 98221 44556")
-    d_imran = Driver(organization_id=org_apex.id, name="Imran Khan", phone="+91 97401 88990")
-    d_velu = Driver(organization_id=org_apex.id, name="Velu Murugan", phone="+91 98409 33210")
-    d_manoj = Driver(organization_id=org_apex.id, name="Manoj Yadav", phone="+91 99102 66778")
+    d_ramesh = Driver(organization_id=org_apex.id, name="Ramesh Gowda", phone="+91 93700 57831")
+    d_suresh = Driver(organization_id=org_apex.id, name="Suresh Patil", phone="+91 93700 57831")
+    d_imran = Driver(organization_id=org_apex.id, name="Imran Khan", phone="+91 93700 57831")
+    d_velu = Driver(organization_id=org_apex.id, name="Velu Murugan", phone="+91 93700 57831")
+    d_manoj = Driver(organization_id=org_apex.id, name="Manoj Yadav", phone="+91 93700 57831")
     db.add_all([d_ramesh, d_suresh, d_imran, d_velu, d_manoj])
     db.flush()
 
