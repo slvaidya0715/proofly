@@ -120,11 +120,78 @@ def _render_challan_svg(
     return svg.encode("utf-8")
 
 
+def _restore_missing_demo_storage_files(db: Session) -> int:
+    """Re-hydrates demo SVG challans and ZIP packs when Render's ephemeral local disk restarts."""
+    from app.core.storage import LocalStorageProvider
+
+    storage = get_storage()
+    if not isinstance(storage, LocalStorageProvider):
+        return 0
+
+    restored = 0
+    orgs = {o.id: o.name for o in db.scalars(select(Organization)).all()}
+    customers = {c.id: c.name for c in db.scalars(select(Customer)).all()}
+    shipments = {s.id: s for s in db.scalars(select(Shipment)).all()}
+
+    for doc in db.scalars(select(PodDocument)).all():
+        if not doc.storage_key.lower().endswith(".svg"):
+            continue
+        try:
+            target = storage.resolve_safe_path(doc.storage_key)
+        except ValueError:
+            continue
+        if target.is_file():
+            continue
+        ship = shipments.get(doc.shipment_id) if doc.shipment_id else None
+        svg_bytes = _render_challan_svg(
+            org_name=orgs.get(doc.organization_id, "PODFlow Logistics"),
+            lr_number=(ship.lr_number if ship and ship.lr_number else "LR-DEMO"),
+            invoice_number=(ship.invoice_number if ship and ship.invoice_number else "INV-DEMO"),
+            customer_name=(
+                customers.get(ship.customer_id, "Customer") if ship and ship.customer_id else "Customer"
+            ),
+            origin=(ship.origin if ship and ship.origin else "Origin Hub"),
+            destination=(ship.destination if ship and ship.destination else "Destination"),
+            vehicle_number=(ship.vehicle_number if ship and ship.vehicle_number else "KA-01-AG-4412"),
+            receiver_name=(ship.receiver_name if ship and ship.receiver_name else "Authorized Receiver"),
+            delivery_date=(
+                ship.delivered_at.strftime("%Y-%m-%d")
+                if ship and ship.delivered_at
+                else doc.uploaded_at.strftime("%Y-%m-%d")
+            ),
+            remarks=(ship.delivery_remarks if ship and ship.delivery_remarks else "Received in good condition"),
+        )
+        storage.put_bytes(doc.storage_key, svg_bytes, "image/svg+xml")
+        restored += 1
+
+    for sub in db.scalars(select(CustomerSubmission)).all():
+        if not sub.zip_storage_key:
+            continue
+        try:
+            target = storage.resolve_safe_path(sub.zip_storage_key)
+        except ValueError:
+            continue
+        if target.is_file():
+            continue
+        build_customer_zip_pack(
+            db,
+            organization_id=sub.organization_id,
+            customer_id=sub.customer_id,
+            submission_id=sub.id,
+        )
+        restored += 1
+
+    if restored:
+        logger.info("Restored %d missing local demo storage file(s) after restart", restored)
+    return restored
+
+
 def seed_demo_data(db: Session) -> dict[str, int]:
     """Seeds demo organizations, users, shipments, POD docs, upload links, and an export pack if missing."""
     existing_owner = db.scalar(select(User).where(User.email == "owner@apexfreight.in"))
     if existing_owner:
-        return {"seeded": 0}
+        restored = _restore_missing_demo_storage_files(db)
+        return {"seeded": 0, "restored_files": restored}
 
     now = datetime.now(timezone.utc)
     storage = get_storage()

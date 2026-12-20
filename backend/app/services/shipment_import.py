@@ -116,7 +116,16 @@ def _resolve_column_mapping(
 def _parse_rows(filename: str, content: bytes) -> tuple[list[str], list[dict[str, str]]]:
     lower = filename.lower()
     if lower.endswith(".csv"):
-        reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+        decoded: str | None = None
+        for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+            try:
+                decoded = content.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        if decoded is None:
+            raise ValueError("Unable to decode CSV file. Please save as UTF-8.")
+        reader = csv.DictReader(io.StringIO(decoded))
         raw_headers = [h or "" for h in (reader.fieldnames or [])]
         rows = [
             {_normalize_header(k or ""): (v or "").strip() for k, v in row.items()}
@@ -125,8 +134,13 @@ def _parse_rows(filename: str, content: bytes) -> tuple[list[str], list[dict[str
         return raw_headers, rows
 
     if lower.endswith(".xlsx"):
-        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        try:
+            wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        except Exception as exc:
+            raise ValueError(f"Invalid or corrupted Excel (.xlsx) file: {exc}") from exc
         ws = wb.active
+        if ws is None:
+            return [], []
         raw_rows = list(ws.iter_rows(values_only=True))
         if not raw_rows:
             return [], []

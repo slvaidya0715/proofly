@@ -36,6 +36,7 @@ def build_customer_zip_pack(
     writer.writerow(["shipment_code", "lr_number", "invoice_number", "delivered_at", "pod_filename"])
 
     pod_count = 0
+    seen_names: set[str] = set()
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for shipment in shipments:
@@ -50,8 +51,15 @@ def build_customer_zip_pack(
             )
             if not doc:
                 continue
+            try:
+                file_bytes = storage.get_bytes(doc.storage_key)
+            except FileNotFoundError:
+                continue
             safe_name = f"{shipment.lr_number or shipment.shipment_code}_{doc.original_filename}"
-            zf.writestr(f"pods/{safe_name}", storage.get_bytes(doc.storage_key))
+            if safe_name in seen_names:
+                safe_name = f"{shipment.id[:8]}_{safe_name}"
+            seen_names.add(safe_name)
+            zf.writestr(f"pods/{safe_name}", file_bytes)
             writer.writerow(
                 [shipment.shipment_code, shipment.lr_number, shipment.invoice_number, shipment.delivered_at, safe_name]
             )

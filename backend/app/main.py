@@ -65,36 +65,32 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.CORS_ORIGINS,
-        allow_origin_regex=settings.CORS_ORIGIN_REGEX,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     @app.middleware("http")
     async def production_guard_middleware(request: Request, call_next) -> Response:
         request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-        client_ip = request.client.host if request.client else "unknown"
+        forwarded_for = request.headers.get("X-Forwarded-For", "")
+        if forwarded_for:
+            client_ip = forwarded_for.split(",")[0].strip() or "unknown"
+        else:
+            client_ip = request.client.host if request.client else "unknown"
         path = request.url.path
 
-        # Apply sliding-window rate limits to sensitive public/auth paths
-        if path.startswith("/api/v1/auth"):
-            if not rate_limiter.allow(f"auth:{client_ip}", settings.RATE_LIMIT_AUTH_PER_MINUTE):
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "Too many authentication requests. Please retry in a minute."},
-                    headers={"X-Request-ID": request_id},
-                )
-        elif path.startswith("/api/v1/public"):
-            if not rate_limiter.allow(f"public:{client_ip}", settings.RATE_LIMIT_UPLOAD_PER_MINUTE):
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "Upload rate limit exceeded. Please retry shortly."},
-                    headers={"X-Request-ID": request_id},
-                )
+        # Apply sliding-window rate limits to sensitive public/auth paths (skip CORS preflight)
+        if request.method != "OPTIONS":
+            if path.startswith("/api/v1/auth"):
+                if not rate_limiter.allow(f"auth:{client_ip}", settings.RATE_LIMIT_AUTH_PER_MINUTE):
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "Too many authentication requests. Please retry in a minute."},
+                        headers={"X-Request-ID": request_id},
+                    )
+            elif path.startswith("/api/v1/public"):
+                if not rate_limiter.allow(f"public:{client_ip}", settings.RATE_LIMIT_UPLOAD_PER_MINUTE):
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "Upload rate limit exceeded. Please retry shortly."},
+                        headers={"X-Request-ID": request_id},
+                    )
 
         started = time.perf_counter()
         response = await call_next(request)
@@ -104,7 +100,9 @@ def create_app() -> FastAPI:
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        # Allow signed PDF/image previews to render inside frontend iframe/img viewers
+        if not path.startswith("/api/v1/pod-documents/local-preview/"):
+            response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=()"
 
@@ -117,6 +115,17 @@ def create_app() -> FastAPI:
             request_id[:8],
         )
         return response
+
+    # Register CORSMiddleware LAST so it wraps production_guard_middleware (outermost)
+    # ensuring CORS headers are present even on 429 rate-limit or error responses.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.CORS_ORIGINS,
+        allow_origin_regex=settings.CORS_ORIGIN_REGEX,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.get("/health", tags=["system"])
     def health_check() -> dict[str, str]:

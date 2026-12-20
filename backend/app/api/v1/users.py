@@ -107,6 +107,11 @@ def update_team_user_status(
         raise HTTPException(status_code=404, detail="User not found in your organization")
     if target.id == actor.id and payload.status != "active":
         raise HTTPException(status_code=400, detail="You cannot deactivate your own account")
+    if target.role == UserRole.OWNER and actor.role != UserRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization owner can change an owner account's status",
+        )
 
     target.status = payload.status
     record_audit_log(

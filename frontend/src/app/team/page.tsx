@@ -5,7 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { IconShieldCheck, IconUsers } from "@/components/Icons";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToastStack, type ToastMessage } from "@/components/Toast";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 interface TeamUser {
@@ -91,7 +91,15 @@ export default function TeamPage() {
       });
       setUsers((prev) => [...prev, created]);
       pushToast("Staff account created", `${created.name} can now sign in with ${created.email}.`);
-    } catch {
+      setName("");
+      setEmail("");
+      setPassword("");
+    } catch (err) {
+      if (err instanceof ApiError || dataSource === "live") {
+        const msg = err instanceof ApiError ? err.detail : "Could not create staff account.";
+        pushToast("Could not create staff account", msg, "warning");
+        return;
+      }
       const demoUser: TeamUser = {
         id: `usr_${Date.now().toString(36)}`,
         name: name.trim(),
@@ -104,11 +112,11 @@ export default function TeamPage() {
         "Staff account added (Preview Mode)",
         `${demoUser.name} added to ${session?.organization_name ?? "your organization"}.`
       );
-    } finally {
-      setSaving(false);
       setName("");
       setEmail("");
       setPassword("");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -119,8 +127,12 @@ export default function TeamPage() {
         method: "PATCH",
         body: JSON.stringify({ status: nextStatus }),
       });
-    } catch {
-      // Demo fallback
+    } catch (err) {
+      if (err instanceof ApiError || dataSource === "live") {
+        const msg = err instanceof ApiError ? err.detail : "Could not update account status.";
+        pushToast("Status update blocked", msg, "warning");
+        return;
+      }
     }
     setUsers((prev) =>
       prev.map((u) => (u.id === target.id ? { ...u, status: nextStatus } : u))
@@ -182,7 +194,7 @@ export default function TeamPage() {
                     </p>
                   </div>
 
-                  {canManage && !isSelf && (
+                  {canManage && !isSelf && !(member.role === "owner" && session?.role !== "owner") && (
                     <button
                       type="button"
                       onClick={() => toggleStatus(member)}

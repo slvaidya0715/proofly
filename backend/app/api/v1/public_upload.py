@@ -67,12 +67,6 @@ async def submit_driver_pod(
     link, shipment = _resolve_valid_link(db, token)
     data = await file.read()
 
-    shipment.receiver_name = receiver_name
-    shipment.delivery_remarks = remarks
-    shipment.delivery_status = DeliveryStatus.DELIVERED
-    shipment.delivered_at = datetime.now(timezone.utc)
-    link.used_count += 1
-
     try:
         doc = save_pod_upload(
             db,
@@ -84,7 +78,14 @@ async def submit_driver_pod(
             uploaded_by=f"driver:{shipment.driver_id or 'link'}",
         )
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))
+
+    shipment.receiver_name = receiver_name.strip()
+    shipment.delivery_remarks = remarks.strip() if remarks else None
+    shipment.delivery_status = DeliveryStatus.DELIVERED
+    shipment.delivered_at = datetime.now(timezone.utc)
+    link.used_count += 1
 
     db.commit()
     db.refresh(doc)

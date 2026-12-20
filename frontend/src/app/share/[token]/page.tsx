@@ -24,9 +24,15 @@ export default function CustomerSharePackPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      setError("Invalid share link.");
+      setLoading(false);
+      return;
+    }
     let active = true;
-    fetch(`${API_BASE}/public/share/${token}`)
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    fetch(`${API_BASE}/public/share/${token}`, { signal: controller.signal })
       .then(async (res) => {
         if (!active) return;
         if (res.ok) {
@@ -44,10 +50,12 @@ export default function CustomerSharePackPage() {
         if (active) setError("Unable to reach PODFlow server. Please try again shortly.");
       })
       .finally(() => {
+        clearTimeout(timer);
         if (active) setLoading(false);
       });
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [token]);
 

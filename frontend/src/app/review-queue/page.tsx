@@ -71,10 +71,14 @@ export default function ReviewQueuePage() {
     if (!current || submitting) return;
     setSubmitting(true);
     try {
-      await submitPodReview(current.id, action, {
+      const result = await submitPodReview(current.id, action, {
         shipment_id: current.shipment_id,
         rejection_reason: action === "reject" ? rejectionReason : undefined,
       });
+      if (!result.ok) {
+        pushToast("Review action failed", result.error ?? "You may not have permission for this action.", "warning");
+        return;
+      }
 
       const updated = queue.map((item) =>
         item.id === current.id
@@ -166,6 +170,7 @@ export default function ReviewQueuePage() {
     <AppShell
       title="Office Review Queue"
       subtitle="Verify OCR-matched POD uploads side-by-side with deterministic duplicate checks and audit logging."
+      dataSource={dataSource}
       headerActions={
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700">
@@ -332,11 +337,21 @@ export default function ReviewQueuePage() {
                 className="relative w-full max-w-md overflow-hidden rounded-lg border border-slate-700 bg-white shadow-2xl transition-transform duration-200"
               >
                 {current.file_name.toLowerCase().endsWith(".pdf") ? (
-                  <iframe
-                    src={current.signed_preview_url}
-                    title={current.file_name}
-                    className="h-[540px] w-full bg-white"
-                  />
+                  <div className="relative">
+                    <iframe
+                      src={current.signed_preview_url}
+                      title={current.file_name}
+                      className="h-[540px] w-full bg-white"
+                    />
+                    <a
+                      href={current.signed_preview_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="absolute right-3 top-3 rounded-md bg-slate-900/85 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                    >
+                      Open PDF ↗
+                    </a>
+                  </div>
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img

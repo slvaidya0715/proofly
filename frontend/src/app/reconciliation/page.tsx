@@ -25,11 +25,12 @@ export default function ReconciliationPage() {
     MOCK_CUSTOMER_RECONCILIATION
   );
   const [packs, setPacks] = useState<CustomerExportPack[]>(() => getInitialExportPacks());
+  const [dataSource, setDataSource] = useState<"live" | "demo">("demo");
   const [selectedCustomerId, setSelectedCustomerId] = useState(
     MOCK_CUSTOMER_RECONCILIATION[0].customer_id
   );
   const [periodStart, setPeriodStart] = useState("2026-12-01");
-  const [periodEnd, setPeriodEnd] = useState("2026-12-19");
+  const [periodEnd, setPeriodEnd] = useState(() => new Date().toISOString().slice(0, 10));
   const [recipient, setRecipient] = useState("freight.audit@bharatauto.co.in");
   const [createShareLink, setCreateShareLink] = useState(true);
   const [includeManifest, setIncludeManifest] = useState(true);
@@ -41,9 +42,10 @@ export default function ReconciliationPage() {
     let active = true;
     Promise.all([fetchCustomerReconciliation(), fetchExportPacks()]).then(([custRes, packRes]) => {
       if (!active) return;
-      if (custRes.source === "live" && custRes.data.length > 0) {
+      setDataSource(custRes.source === "live" || packRes.source === "live" ? "live" : "demo");
+      if (custRes.source === "live") {
         setCustomerRows(custRes.data);
-        setSelectedCustomerId(custRes.data[0].customer_id);
+        setSelectedCustomerId(custRes.data[0]?.customer_id ?? "");
       }
       if (packRes.source === "live") {
         setPacks(packRes.data);
@@ -57,7 +59,7 @@ export default function ReconciliationPage() {
   const activeCustomer =
     customerRows.find((c) => c.customer_id === selectedCustomerId) ??
     customerRows[0] ??
-    MOCK_CUSTOMER_RECONCILIATION[0];
+    null;
 
   function pushToast(title: string, description?: string, tone: ToastMessage["tone"] = "success") {
     const id = `${Date.now()}-${Math.random()}`;
@@ -69,6 +71,10 @@ export default function ReconciliationPage() {
 
   async function handleGeneratePack(e: React.FormEvent) {
     e.preventDefault();
+    if (!activeCustomer) {
+      pushToast("No customer selected", "Import or assign shipments with a customer first.", "warning");
+      return;
+    }
     setGenerating(true);
     try {
       const res = await generateCustomerPack({
@@ -115,6 +121,7 @@ export default function ReconciliationPage() {
     <AppShell
       title="Reconciliation & Customer Packs"
       subtitle="Audit customer-wise POD completeness and bundle verified ZIP + CSV billing packs."
+      dataSource={dataSource}
     >
       {/* Top Summary Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -332,13 +339,15 @@ export default function ReconciliationPage() {
 
             <button
               type="submit"
-              disabled={generating}
+              disabled={generating || !activeCustomer}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
             >
               <IconArchive className="h-4 w-4" />
               {generating
                 ? "Bundling Verified PODs..."
-                : `Generate Pack (${activeCustomer.pod_verified} PODs)`}
+                : activeCustomer
+                  ? `Generate Pack (${activeCustomer.pod_verified} PODs)`
+                  : "No Customer Accounts Yet"}
             </button>
           </form>
         </section>

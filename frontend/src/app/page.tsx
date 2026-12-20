@@ -17,6 +17,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { ToastStack, type ToastMessage } from "@/components/Toast";
 import {
   createUploadLink,
+  fetchCustomerReconciliation,
   fetchReconciliationSummary,
   fetchShipments,
   sendPodReminder,
@@ -27,27 +28,38 @@ import {
   MOCK_RECONCILIATION_SUMMARY,
   MOCK_SHIPMENTS,
 } from "@/lib/mockData";
-import type { ReconciliationSummary, Shipment } from "@/types/podflow";
+import type { CustomerReconciliationRow, ReconciliationSummary, Shipment } from "@/types/podflow";
 
-const BRANCHES = ["All Branches", "Bengaluru Hub", "Chennai Hub", "Pune Hub"] as const;
 const PERIODS = ["Last 7 Days", "This Month", "Last 30 Days"] as const;
 
 export default function DashboardPage() {
   const [summary, setSummary] = useState<ReconciliationSummary>(MOCK_RECONCILIATION_SUMMARY);
   const [shipments, setShipments] = useState<Shipment[]>(MOCK_SHIPMENTS);
+  const [allCustomers, setAllCustomers] = useState<CustomerReconciliationRow[]>(
+    MOCK_CUSTOMER_RECONCILIATION
+  );
   const [dataSource, setDataSource] = useState<"live" | "demo">("demo");
-  const [branch, setBranch] = useState<(typeof BRANCHES)[number]>("All Branches");
+  const [branch, setBranch] = useState<string>("All Branches");
   const [period, setPeriod] = useState<(typeof PERIODS)[number]>("This Month");
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [remindedIds, setRemindedIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchReconciliationSummary(), fetchShipments()]).then(([sumRes, shpRes]) => {
+    Promise.all([
+      fetchReconciliationSummary(),
+      fetchShipments(),
+      fetchCustomerReconciliation(),
+    ]).then(([sumRes, shpRes, custRes]) => {
       if (!active) return;
       setSummary(sumRes.data);
       setShipments(shpRes.data);
-      setDataSource(sumRes.source === "live" || shpRes.source === "live" ? "live" : "demo");
+      setAllCustomers(custRes.data);
+      setDataSource(
+        sumRes.source === "live" || shpRes.source === "live" || custRes.source === "live"
+          ? "live"
+          : "demo"
+      );
     });
     return () => {
       active = false;
@@ -103,11 +115,22 @@ export default function DashboardPage() {
       .sort((a, b) => (b.overdue_hours ?? 0) - (a.overdue_hours ?? 0));
   }, [shipments, branch]);
 
+  const branchOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const s of shipments) {
+      if (s.branch_name) names.add(s.branch_name);
+    }
+    for (const c of allCustomers) {
+      if (c.branch) names.add(c.branch);
+    }
+    return ["All Branches", ...Array.from(names)];
+  }, [shipments, allCustomers]);
+
   const customerRows = useMemo(() => {
-    return MOCK_CUSTOMER_RECONCILIATION.filter(
+    return allCustomers.filter(
       (c) => branch === "All Branches" || c.branch === branch
     );
-  }, [branch]);
+  }, [allCustomers, branch]);
 
   const maxDailyDelivered = Math.max(...MOCK_DAILY_TREND.map((d) => d.delivered), 1);
 
@@ -147,11 +170,11 @@ export default function DashboardPage() {
         <>
           <select
             value={branch}
-            onChange={(e) => setBranch(e.target.value as (typeof BRANCHES)[number])}
+            onChange={(e) => setBranch(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none"
             aria-label="Filter by branch"
           >
-            {BRANCHES.map((b) => (
+            {branchOptions.map((b) => (
               <option key={b} value={b}>
                 {b}
               </option>

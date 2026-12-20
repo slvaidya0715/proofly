@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { API_BASE } from "./api";
+import { API_BASE, extractApiErrorMessage } from "./api";
 
 export interface AuthSession {
   access_token: string;
@@ -138,7 +138,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // 1. Attempt live FastAPI backend authentication first
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 18000);
+      const timeout = setTimeout(() => controller.abort(), 45000);
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -171,9 +171,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       }
 
-      if (res.status === 401 || res.status === 403) {
-        const errBody = (await res.json().catch(() => null)) as { detail?: string } | null;
-        return { ok: false, error: errBody?.detail ?? "Invalid user ID or password." };
+      if (res.status === 401 || res.status === 403 || res.status === 422 || res.status === 429) {
+        const errBody = await res.json().catch(() => null);
+        return {
+          ok: false,
+          error: extractApiErrorMessage(errBody, "Invalid user ID or password."),
+        };
       }
     } catch {
       // Backend offline — fall through to multi-organization local preview auth
@@ -222,7 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // 1. Try live FastAPI registration
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 18000);
+      const timeout = setTimeout(() => controller.abort(), 45000);
       const res = await fetch(`${API_BASE}/auth/register-organization`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -255,9 +258,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       }
 
-      if (res.status === 409 || res.status === 400 || res.status === 422) {
-        const errBody = (await res.json().catch(() => null)) as { detail?: string } | null;
-        return { ok: false, error: errBody?.detail ?? "Could not create organization." };
+      if (res.status === 409 || res.status === 400 || res.status === 422 || res.status === 429) {
+        const errBody = await res.json().catch(() => null);
+        return {
+          ok: false,
+          error: extractApiErrorMessage(errBody, "Could not create organization."),
+        };
       }
     } catch {
       // Backend offline — register in local preview storage

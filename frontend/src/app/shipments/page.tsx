@@ -18,7 +18,7 @@ import {
 } from "@/components/Icons";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToastStack, type ToastMessage } from "@/components/Toast";
-import { apiFetch, createUploadLink, fetchShipments, sendPodReminder } from "@/lib/api";
+import { ApiError, apiFetch, createUploadLink, fetchShipments, sendPodReminder } from "@/lib/api";
 import { MOCK_SHIPMENTS } from "@/lib/mockData";
 import type { DeliveryStatus, PodStatus, Shipment } from "@/types/podflow";
 
@@ -182,6 +182,51 @@ export default function ShipmentsPage() {
     setSelectedIds([]);
   }
 
+  function handleExportCsv() {
+    const headers = [
+      "shipment_code",
+      "lr_number",
+      "invoice_number",
+      "customer_name",
+      "origin",
+      "destination",
+      "vehicle_number",
+      "driver_name",
+      "delivery_status",
+      "pod_status",
+      "overdue_hours",
+    ];
+    const escape = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+    const csvLines = [
+      headers.join(","),
+      ...filteredShipments.map((s) =>
+        [
+          s.shipment_code,
+          s.lr_number,
+          s.invoice_number,
+          s.customer_name,
+          s.origin,
+          s.destination,
+          s.vehicle_number,
+          s.driver_name,
+          s.delivery_status,
+          s.pod_status,
+          s.overdue_hours ?? "",
+        ]
+          .map(escape)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `podflow_shipments_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast("CSV downloaded", `Exported ${filteredShipments.length} filtered shipment rows.`, "info");
+  }
+
   async function handleImportSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!importFile) return;
@@ -201,15 +246,22 @@ export default function ShipmentsPage() {
       if (refreshed.source === "live") {
         setShipments(refreshed.data);
       }
-    } catch {
+      setImportFile(null);
+      setImportModalOpen(false);
+    } catch (err) {
+      if (err instanceof ApiError || dataSource === "live") {
+        const msg = err instanceof ApiError ? err.detail : "Import failed. Please check file format.";
+        pushToast("Import failed", msg, "warning");
+        return;
+      }
       pushToast(
         `Parsed ${importFile.name} (Preview Mode)`,
         "Column mapping validated: LR Number, Invoice, Customer, Vehicle, Route."
       );
-    } finally {
-      setImporting(false);
       setImportFile(null);
       setImportModalOpen(false);
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -230,9 +282,7 @@ export default function ShipmentsPage() {
         <>
           <button
             type="button"
-            onClick={() =>
-              pushToast("CSV exported", `Exported ${filteredShipments.length} filtered shipment rows.`, "info")
-            }
+            onClick={handleExportCsv}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
           >
             <IconDownload className="h-3.5 w-3.5 text-slate-500" />

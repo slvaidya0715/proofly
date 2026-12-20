@@ -220,6 +220,8 @@ def review_pod_document(
         raise HTTPException(status_code=404, detail="POD document not found")
 
     target_shipment_id = payload.shipment_id or doc.shipment_id
+    if not target_shipment_id:
+        raise HTTPException(status_code=400, detail="Target shipment_id is required")
     shipment = db.scalar(
         select(Shipment).where(
             Shipment.id == target_shipment_id, Shipment.organization_id == user.organization_id
@@ -258,7 +260,11 @@ def review_pod_document(
     )
     db.commit()
     db.refresh(doc)
-    return PodDocumentOut.model_validate(doc)
+    out = PodDocumentOut.model_validate(doc)
+    out.signed_preview_url = get_storage().generate_signed_url(
+        doc.storage_key, ttl_seconds=settings.PRESIGNED_URL_TTL_SECONDS
+    )
+    return out
 
 
 @router.post("/{doc_id}/reprocess-ocr")
@@ -286,7 +292,11 @@ def reprocess_pod_ocr(
         if doc.shipment_id
         else None
     )
-    file_bytes = get_storage().get_bytes(doc.storage_key)
+    try:
+        file_bytes = get_storage().get_bytes(doc.storage_key)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="POD file is unavailable in storage")
+
     extraction = run_pod_ocr_and_match(
         db,
         organization_id=user.organization_id,

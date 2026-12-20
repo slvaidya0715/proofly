@@ -30,9 +30,39 @@ export interface DataResult<T> {
   source: "live" | "demo";
 }
 
+export class ApiError extends Error {
+  status: number;
+  detail: string;
+
+  constructor(status: number, detail: string) {
+    super(`API ${status}: ${detail}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export function extractApiErrorMessage(raw: unknown, fallback = "Request failed."): string {
+  if (!raw) return fallback;
+  if (typeof raw === "string") return raw;
+  if (typeof raw === "object" && raw !== null && "detail" in raw) {
+    const detail = (raw as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail.trim()) return detail;
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0] as { msg?: string; loc?: unknown[] } | string;
+      if (typeof first === "string") return first;
+      if (first && typeof first === "object" && typeof first.msg === "string") {
+        const field = Array.isArray(first.loc) ? String(first.loc[first.loc.length - 1] ?? "") : "";
+        return field ? `${field}: ${first.msg}` : first.msg;
+      }
+    }
+  }
+  return fallback;
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 18000);
+  const timeout = setTimeout(() => controller.abort(), 45000);
   const token =
     typeof window !== "undefined"
       ? (() => {
@@ -56,7 +86,14 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       },
     });
     if (!res.ok) {
-      throw new Error(`API ${res.status}: ${await res.text()}`);
+      const text = await res.text();
+      let detail = text || `HTTP ${res.status}`;
+      try {
+        detail = extractApiErrorMessage(JSON.parse(text), detail);
+      } catch {
+        // Keep raw text
+      }
+      throw new ApiError(res.status, detail);
     }
     return (await res.json()) as T;
   } finally {
@@ -162,14 +199,17 @@ export async function submitPodReview(
   docId: string,
   action: "approve" | "reject" | "reassign",
   options?: { rejection_reason?: string; shipment_id?: string }
-): Promise<{ ok: boolean; source: "live" | "demo" }> {
+): Promise<{ ok: boolean; error?: string; source: "live" | "demo" }> {
   try {
     await apiFetch(`/pod-documents/${docId}/review`, {
       method: "POST",
       body: JSON.stringify({ action, ...options }),
     });
     return { ok: true, source: "live" };
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError) {
+      return { ok: false, error: err.detail, source: "live" };
+    }
     return { ok: true, source: "demo" };
   }
 }

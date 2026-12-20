@@ -11,7 +11,7 @@ import {
   IconTruck,
   IconX,
 } from "@/components/Icons";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, extractApiErrorMessage } from "@/lib/api";
 
 const CONDITION_CHIPS = [
   "Clean Delivery",
@@ -49,7 +49,7 @@ export default function DriverUploadPage() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
+    const timer = setTimeout(() => controller.abort(), 30000);
     fetch(`${API_BASE}/public/pod-upload/${token}`, { signal: controller.signal })
       .then(async (res) => {
         if (!active) return;
@@ -57,9 +57,11 @@ export default function DriverUploadPage() {
           const data = (await res.json()) as PublicTripContext;
           setTripCtx(data);
           setLinkInvalidMsg(null);
-        } else if (res.status === 404 || res.status === 410) {
-          const body = (await res.json().catch(() => null)) as { detail?: string } | null;
-          setLinkInvalidMsg(body?.detail ?? "This upload link is invalid or has expired.");
+        } else if (res.status === 404 || res.status === 410 || res.status === 429) {
+          const body = await res.json().catch(() => null);
+          setLinkInvalidMsg(
+            extractApiErrorMessage(body, "This upload link is invalid or has expired.")
+          );
         }
       })
       .catch(() => {
@@ -92,6 +94,10 @@ export default function DriverUploadPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (linkInvalidMsg) {
+      setErrorMsg(linkInvalidMsg);
+      return;
+    }
     if (!file) {
       setErrorMsg("Please capture or attach a photo/PDF of the signed challan.");
       return;
@@ -107,7 +113,7 @@ export default function DriverUploadPage() {
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 45000);
       const res = await fetch(`${API_BASE}/public/pod-upload/${token}`, {
         method: "POST",
         body: formData,
@@ -118,12 +124,17 @@ export default function DriverUploadPage() {
         const created = (await res.json().catch(() => null)) as { id?: string } | null;
         setSubmittedRef(created?.id ? `POD-${created.id.slice(0, 8).toUpperCase()}` : `POD-${Date.now().toString().slice(-6)}`);
       } else {
-        const errBody = (await res.json().catch(() => null)) as { detail?: string } | null;
-        setErrorMsg(errBody?.detail ?? "Upload failed. Please check the file format (JPG, PNG, WEBP, or PDF) and try again.");
+        const errBody = await res.json().catch(() => null);
+        setErrorMsg(
+          extractApiErrorMessage(
+            errBody,
+            "Upload failed. Please check the file format (JPG, PNG, WEBP, or PDF) and try again."
+          )
+        );
       }
     } catch {
-      // Demo-mode graceful confirmation only when backend is unreachable
-      if (!tripCtx) {
+      // Demo-mode graceful confirmation only when backend is unreachable and using demo token
+      if (!tripCtx && token.startsWith("pod_demo_")) {
         setSubmittedRef(`POD-${Date.now().toString().slice(-6)}`);
       } else {
         setErrorMsg("Network error while uploading POD. Please retry.");
@@ -144,7 +155,9 @@ export default function DriverUploadPage() {
             </div>
             <div>
               <div className="text-sm font-bold text-slate-900">PODFlow Driver Upload</div>
-              <div className="text-[11px] text-slate-500">{tripCtx?.organization_name ?? "Apex Freight Logistics"}</div>
+              <div className="text-[11px] text-slate-500">
+                {linkInvalidMsg ? "Invalid Upload Link" : tripCtx?.organization_name ?? "Apex Freight Logistics"}
+              </div>
             </div>
           </div>
           <Link
@@ -160,28 +173,38 @@ export default function DriverUploadPage() {
           {/* Verified Trip Banner */}
           <div className="bg-slate-900 px-5 py-4 text-white">
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
-                <IconShieldCheck className="h-3.5 w-3.5" />
-                Verified Trip Link
-              </span>
+              {linkInvalidMsg ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300 ring-1 ring-inset ring-rose-400/30">
+                  Link Unavailable
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-400/30">
+                  <IconShieldCheck className="h-3.5 w-3.5" />
+                  Verified Trip Link
+                </span>
+              )}
               <span className="flex items-center gap-1 text-[11px] text-slate-400">
                 <IconClock className="h-3.5 w-3.5" />
                 No login needed
               </span>
             </div>
-            <div className="mt-3 flex items-baseline justify-between">
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-slate-400">LR Number</p>
-                <p className="font-mono text-lg font-bold tracking-tight">{displayLr}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-[11px] uppercase tracking-wider text-slate-400">Vehicle</p>
-                <p className="font-mono text-sm font-semibold text-slate-200">{tripCtx?.vehicle_number ?? "KA-01-AG-4412"}</p>
-              </div>
-            </div>
-            <p className="mt-2 text-xs text-slate-300">
-              {tripCtx?.origin ?? "Bengaluru, KA"} → {tripCtx?.destination ?? "Hosur, TN"} • {tripCtx?.customer_name ?? "Bharat Auto Components"}
-            </p>
+            {!linkInvalidMsg && (
+              <>
+                <div className="mt-3 flex items-baseline justify-between">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400">LR Number</p>
+                    <p className="font-mono text-lg font-bold tracking-tight">{displayLr}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] uppercase tracking-wider text-slate-400">Vehicle</p>
+                    <p className="font-mono text-sm font-semibold text-slate-200">{tripCtx?.vehicle_number ?? "KA-01-AG-4412"}</p>
+                  </div>
+                </div>
+                <p className="mt-2 text-xs text-slate-300">
+                  {tripCtx?.origin ?? "Bengaluru, KA"} → {tripCtx?.destination ?? "Hosur, TN"} • {tripCtx?.customer_name ?? "Bharat Auto Components"}
+                </p>
+              </>
+            )}
           </div>
           {linkInvalidMsg && (
             <div className="border-b border-rose-200 bg-rose-50 px-5 py-3 text-xs font-semibold text-rose-700">
@@ -348,10 +371,14 @@ export default function DriverUploadPage() {
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || Boolean(linkInvalidMsg)}
                 className="w-full rounded-xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-50"
               >
-                {submitting ? "Uploading POD..." : "Submit Signed POD"}
+                {linkInvalidMsg
+                  ? "Upload Link Unavailable"
+                  : submitting
+                    ? "Uploading POD..."
+                    : "Submit Signed POD"}
               </button>
             </form>
           )}

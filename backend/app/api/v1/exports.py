@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -75,6 +75,14 @@ def create_customer_pod_pack(
     user: User = Depends(require_roles(UserRole.OWNER, UserRole.MANAGER, UserRole.DOC_EXECUTIVE)),
     db: Session = Depends(get_db),
 ) -> CustomerPodPackOut:
+    customer = db.scalar(
+        select(Customer).where(
+            Customer.id == payload.customer_id, Customer.organization_id == user.organization_id
+        )
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found in your organization")
+
     raw_share_token = None
     share_token_hash = None
     share_expires_at = None

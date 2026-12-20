@@ -82,6 +82,32 @@ def create_shipment(
     user: User = Depends(require_roles(UserRole.OWNER, UserRole.MANAGER, UserRole.DOC_EXECUTIVE)),
     db: Session = Depends(get_db),
 ) -> ShipmentOut:
+    existing = db.scalar(
+        select(Shipment).where(
+            Shipment.organization_id == user.organization_id,
+            Shipment.shipment_code == payload.shipment_code.strip(),
+        )
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="A shipment with this shipment_code already exists")
+
+    if payload.customer_id:
+        customer = db.scalar(
+            select(Customer).where(
+                Customer.id == payload.customer_id, Customer.organization_id == user.organization_id
+            )
+        )
+        if not customer:
+            raise HTTPException(status_code=404, detail="Customer not found in your organization")
+    if payload.branch_id:
+        branch = db.scalar(
+            select(Branch).where(
+                Branch.id == payload.branch_id, Branch.organization_id == user.organization_id
+            )
+        )
+        if not branch:
+            raise HTTPException(status_code=404, detail="Branch not found in your organization")
+
     shipment = Shipment(organization_id=user.organization_id, **payload.model_dump())
     db.add(shipment)
     db.flush()
@@ -156,7 +182,15 @@ def assign_driver(
     if not shipment:
         raise HTTPException(status_code=404, detail="Shipment not found")
 
-    shipment.driver_id = payload.driver_id
+    driver = db.scalar(
+        select(Driver).where(
+            Driver.id == payload.driver_id, Driver.organization_id == user.organization_id
+        )
+    )
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found in your organization")
+
+    shipment.driver_id = driver.id
     if payload.vehicle_number:
         shipment.vehicle_number = payload.vehicle_number
     shipment.delivery_status = DeliveryStatus.ASSIGNED
@@ -167,7 +201,7 @@ def assign_driver(
         action="shipment.driver_assigned",
         entity_type="shipment",
         entity_id=shipment.id,
-        details={"driver_id": payload.driver_id},
+        details={"driver_id": driver.id},
     )
     db.commit()
     db.refresh(shipment)
